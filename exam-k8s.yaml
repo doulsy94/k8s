@@ -1,0 +1,122 @@
+# ============================================
+# 1. СОЗДАНИЕ NAMESPACE (папка, которая изолирует наш проект)
+# ============================================
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: exam-k8s
+
+---
+# ============================================
+# 2. СОЗДАНИЕ CONFIGMAP (внешняя HTML-страница)
+# ============================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: exam-web-config
+  namespace: exam-k8s
+data:
+  # Файл index.html будет храниться в Kubernetes
+  index.html: |
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="utf-8">
+        <title>Exam Web</title>
+    </head>
+    <body>
+        <h1>Студент: Си Абдулай</h1>
+        <p>Группа: M4105</p>
+        <p>Версия приложения: <strong>v1</strong></p>
+    </body>
+    </html>
+
+---
+# ============================================
+# 3. СОЗДАНИЕ DEPLOYMENT (рецепт для создания подов)
+# ============================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: exam-web
+  namespace: exam-k8s
+  labels:
+    app: exam-web
+spec:
+  # Количество копий (подов), которые должны работать
+  replicas: 2
+  
+  # Селектор: какие поды будет управлять этот deployment?
+  selector:
+    matchLabels:
+      app: exam-web
+  
+  # Рецепт самого пода
+  template:
+    metadata:
+      labels:
+        app: exam-web  # Эта метка позволяет сервису найти этот под
+    spec:
+      # Список контейнеров в этом поде (здесь только один)
+      containers:
+      - name: nginx
+        image: nginx:1.27-alpine
+        ports:
+        - containerPort: 80  # Nginx по умолчанию слушает порт 80
+        
+        # Монтируем HTML-файл из ConfigMap
+        volumeMounts:
+        - name: html-config
+          mountPath: /usr/share/nginx/html/index.html
+          subPath: index.html  # ВАЖНО: заменяем ТОЛЬКО index.html
+        
+        # Запросы ресурсов (минимальная гарантия) и лимиты (максимальное разрешённое)
+        resources:
+          requests:
+            memory: "64Mi"
+            cpu: "250m"
+          limits:
+            memory: "128Mi"
+            cpu: "500m"
+        
+        # ПРОВЕРКА ГОТОВНОСТИ: проверяет, готов ли под принимать трафик
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 80
+          initialDelaySeconds: 5   # Ждём 5с после запуска
+          periodSeconds: 10        # Проверяем каждые 10с
+        
+        # ПРОВЕРКА ЖИЗНЕСПОСОБНОСТИ: проверяет, жив ли контейнер
+        livenessProbe:
+          httpGet:
+            path: /
+            port: 80
+          initialDelaySeconds: 15  # Ждём 15с перед началом проверок
+          periodSeconds: 20        # Проверяем каждые 20с
+      
+      # Объявление тома, который подключается к ConfigMap
+      volumes:
+      - name: html-config
+        configMap:
+          name: exam-web-config
+
+---
+# ============================================
+# 4. СОЗДАНИЕ SERVICE (точка входа к подам)
+# ============================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: exam-web-service
+  namespace: exam-k8s
+spec:
+  # Сервис будет перенаправлять трафик на поды с этой меткой
+  selector:
+    app: exam-web
+  
+  ports:
+  - port: 8080         # Порт, который слушает сервис
+    targetPort: 80     # Порт, который слушают поды
+  
+  type: ClusterIP      # Доступен только внутри кластера
